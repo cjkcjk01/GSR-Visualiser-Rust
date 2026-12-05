@@ -42,8 +42,10 @@ struct Options {
     /// `--screenshot <file.png>`: save the frame after `--frames` frames and exit.
     screenshot: Option<PathBuf>,
     frames: u64,
-    /// `--windowed`: ignore the fullscreen setting.
-    windowed: bool,
+    /// `--fullscreen` / `--windowed`: override the fullscreen setting in config.json.
+    fullscreen: Option<bool>,
+    /// `--display <n>`: which screen to go fullscreen on (overrides `displaynumber`).
+    display: Option<usize>,
 }
 
 fn parse_options() -> Options {
@@ -63,14 +65,20 @@ fn parse_options() -> Options {
             "--test-signal" => o.test_signal = true,
             "--screenshot" => o.screenshot = args.next().map(PathBuf::from),
             "--frames" => o.frames = args.next().and_then(|v| v.parse().ok()).unwrap_or(60),
-            "--windowed" => o.windowed = true,
+            "--windowed" => o.fullscreen = Some(false),
+            "--fullscreen" => o.fullscreen = Some(true),
+            "--display" => match args.next().and_then(|v| v.parse().ok()) {
+                Some(n) => o.display = Some(n),
+                None => log::warn!("--display needs a screen number (0, 1, ...)"),
+            },
             "--data" => {
                 args.next();
             }
             "-h" | "--help" => {
                 println!(
-                    "gsr_visualiser [--data <dir>] [--windowed] [--set action=value]... \
-                     [--demo-bpm <bpm>] [--test-signal] [--screenshot <file.png> [--frames N]]"
+                    "gsr_visualiser [--data <dir>] [--fullscreen | --windowed] [--display <n>] \
+                     [--set action=value]... [--demo-bpm <bpm>] [--test-signal] \
+                     [--screenshot <file.png> [--frames N]]"
                 );
                 std::process::exit(0);
             }
@@ -150,7 +158,33 @@ fn model(app: &App) -> Model {
     log::info!("Data directory: {}", data.display());
 
     let s = &cfg.screen;
-    let fullscreen = s.fullscreen && !options.windowed;
+    let fullscreen = options.fullscreen.unwrap_or(s.fullscreen);
+    let display = options.display.unwrap_or(s.display);
+    let monitors = app.available_monitors();
+    for (i, m) in monitors.iter().enumerate() {
+        let size = m.size();
+        log::info!(
+            "Display {i}: {} ({}x{} pixels)",
+            m.name().unwrap_or_else(|| "unknown".into()),
+            size.width,
+            size.height
+        );
+    }
+    // The screen to use when fullscreen, falling back to the primary one.
+    let monitor = if fullscreen {
+        match monitors.get(display) {
+            Some(m) => Some(m.clone()),
+            None => {
+                log::warn!(
+                    "Display {display} not found ({} available); using the main display",
+                    monitors.len()
+                );
+                app.primary_monitor()
+            }
+        }
+    } else {
+        None
+    };
     let mut builder = app
         .new_window()
         .title("GiantSpaceRobot Visualiser")
@@ -158,13 +192,9 @@ fn model(app: &App) -> Model {
         .view(view)
         .key_pressed(key_pressed);
     if fullscreen {
-        let monitors = app.available_monitors();
-        let monitor = monitors
-            .get(s.display)
-            .cloned()
-            .or_else(|| app.primary_monitor());
-        builder =
-            builder.fullscreen_with(Some(nannou::winit::window::Fullscreen::Borderless(monitor)));
+        builder = builder.fullscreen_with(Some(nannou::winit::window::Fullscreen::Borderless(
+            monitor.clone(),
+        )));
     } else {
         builder = builder
             .size(s.width, s.height)
@@ -178,9 +208,18 @@ fn model(app: &App) -> Model {
     }
 
     // Offscreen layers are the configured size (or the screen size when fullscreen), like
-    // Processing's width/height; the result is scaled to the window when presenting.
+    // Processing's width/height; the result is scaled to the window when presenting. Fullscreen
+    // uses the screen's size in points rather than pixels (as Processing's fullScreen() does),
+    // so a Retina display isn't rendered at 4x the pixel count.
     let size = if fullscreen {
-        let (w, h) = window.inner_size_pixels();
+        let (w, h) = match &monitor {
+            Some(m) => {
+                let logical = m.size().to_logical::<f64>(m.scale_factor());
+                (logical.width as u32, logical.height as u32)
+            }
+            None => window.inner_size_pixels(),
+        };
+        log::info!("Fullscreen at {w}x{h}");
         [w.max(64), h.max(64)]
     } else {
         [s.width, s.height]

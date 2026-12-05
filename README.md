@@ -28,7 +28,9 @@ Useful options:
 | Option | What it does |
 | --- | --- |
 | `--data <dir>` | Use a different data directory |
-| `--windowed` | Ignore `"fullscreen": "true"` in config.json |
+| `--fullscreen` | Go fullscreen, whatever config.json says |
+| `--windowed` | Use a window, whatever config.json says |
+| `--display <n>` | Screen to go fullscreen on: 0 is the first, 1 the second... (overrides `displaynumber`) |
 | `--set <action>=<value>` | Run an action at startup, e.g. `--set toggleWaveform=0` (repeatable) |
 | `--demo-bpm <bpm>` | Generate beats without Traktor |
 | `--test-signal` | Use a synthetic drum/bass signal instead of the line-in |
@@ -39,6 +41,14 @@ For example, to try it with no Traktor, controller or audio interface:
 ```bash
 cargo run --release -- --windowed --test-signal --demo-bpm 120
 ```
+
+To go fullscreen on a second screen (e.g. a projector):
+
+```bash
+cargo run --release -- --fullscreen --display 1
+```
+
+The numbers of the available screens are listed in the terminal at startup.
 
 Then use the keyboard (`d`/`a` next/previous visualiser, `w` waveform, `4` kaleidoscope, `i` info,
 `h` help and the rest of `keyboardConfig.json`). Set `RUST_LOG=debug` to log every key and
